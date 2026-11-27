@@ -106,8 +106,7 @@ int run(int argc, char** argv) {
     try {
       const auto interp = interpreter{ast, registry, writer, literals};
     } catch (const runtime_error& e) {
-      const auto d = core::diagnostic{e.code_, e.loc_, e.message_};
-      const auto single_error = std::views::single(d);
+      const auto single_error = std::views::single(e.diag_);
       renderer.render(single_error.begin(), single_error.end());
       return EXIT_FAILURE;
     }

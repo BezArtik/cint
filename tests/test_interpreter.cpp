@@ -88,8 +88,10 @@ INSTANTIATE_TEST_SUITE_P(
             "struct Point { x, y } "
             "let a = Point(); a.x = 1; a.y = 2; "
             "let b = Point(); b.x = 1; b.y = 2; "
-            "if !(a == b) { undefined_fn(); }",
-            "struct equality"},
+            "if a == b { undefined_fn(); } "
+            "let c = a; "
+            "if !(a == c) { undefined_fn(); }",
+            "struct reference equality"},
         valid_execution_case{
             "let s = \"ab\" + \"cd\"; let t = \"ab\" * 3;", "string concat/repetition"},
         valid_execution_case{"let x = 0; if \"hello\" { x = 1; }", "truthy string in if"},
@@ -122,13 +124,13 @@ INSTANTIATE_TEST_SUITE_P(
             "fn run(c) { c.inc(); c.inc(); } "
             "let c = Counter(); c.value = 0; "
             "run(c); "
-            "if c.value != 0 { undefined_fn(); }",  
-            "method mutation on copy doesn't affect original"},
+            "if c.value != 2 { undefined_fn(); }",
+            "method mutation shares reference with caller"},
         valid_execution_case{
             "struct R { n } "
-            "fn f() { let r = R(); r.n = 7; let copy = r; copy.n = 99; "
-            "  if r.n != 7 { undefined_fn(); } } f();",
-            "struct copy is independent"}
+            "fn f() { let r = R(); r.n = 7; let alias = r; alias.n = 99; "
+            "  if r.n != 99 { undefined_fn(); } } f();",
+            "struct assignment shares reference"}
 ));
 
 struct runtime_error_case {

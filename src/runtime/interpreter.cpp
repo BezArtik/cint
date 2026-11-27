@@ -1,11 +1,9 @@
 // runtime/interpreter.cpp
-
 #include "runtime/interpreter.hpp"
 
 #include "ast/expression.hpp"
 #include "ast/statement.hpp"
 #include "core/builtins/builtins.hpp"
-#include "core/error/diagnostic.hpp"
 #include "core/error/error_codes.hpp"
 #include "core/symbol/symbol_registry.hpp"
 #include "core/token/token_types.hpp"
@@ -20,22 +18,54 @@
 #include <iterator>
 #include <memory_resource>
 #include <ranges>
+#include <span>
 #include <utility>
 #include <vector>
 
 namespace cint {
 
+using tt = core::token_type;
+using err = core::error_code;
+
 namespace {
 
-template <typename... Args>
-[[noreturn]] void raise_error(core::location loc, core::error_code code, Args&&... args) {
-  throw runtime_error{code, loc, core::format_message(code, std::forward<Args>(args)...)};
+template <typename Fn>
+auto with_value_error(core::location loc, std::string_view op_or_name, Fn&& fn) {
+  try {
+    return fn();
+  } catch (const core::value_error& e) {
+    throw runtime_error{e.code_, loc, op_or_name};
+  }
+}
+
+template <std::size_t BufBytes = 512, typename EvalFn>
+auto with_eval_args(std::span<const ast::expression> expr_args, EvalFn&& eval_fn, auto&& invoke_fn) {
+  auto buf = std::array<std::byte, BufBytes>{};
+  auto mr = std::pmr::monotonic_buffer_resource{buf.data(), buf.size()};
+  auto args = std::pmr::vector<core::value>(&mr);
+  args.reserve(expr_args.size());
+  std::ranges::transform(expr_args, std::back_inserter(args), std::forward<EvalFn>(eval_fn));
+  return invoke_fn(std::span<const core::value>{args});
+}
+
+core::value& resolve_field(core::value::struct_t& st, std::string_view member_name, core::location loc) {
+  auto&& names = st.node_->field_names_;
+  const auto it = std::ranges::find(names, member_name);
+  if (it == names.end()) [[unlikely]]
+    throw runtime_error{err::no_such_field, loc, st.node_->name_, member_name};
+
+  return st.fields_[static_cast<std::size_t>(std::distance(names.begin(), it))];
+}
+
+core::value step_value(core::value& target, core::token_type op_type, bool is_prefix) {
+  const auto delta = core::value{core::value::int_t{1}};
+  const auto prev = is_prefix ? core::value{} : target;
+
+  target = (op_type == tt::INCREMENT) ? (target + delta) : (target - delta);
+  return is_prefix ? target : prev;
 }
 
 }  // namespace
-
-using tt = core::token_type;
-using err = core::error_code;
 
 struct interpreter::execution_result {
   enum class kind : std::uint8_t { normal, return_ };
@@ -96,10 +126,7 @@ interpreter::execution_result interpreter::execute(const ast::block_stmt& stmt) 
 }
 
 interpreter::execution_result interpreter::execute(const ast::while_stmt& stmt) {
-  while (true) {
-    auto&& cond = evaluate(stmt.condition_);
-    if (!cond.to_bool()) break;
-
+  while (evaluate(stmt.condition_).to_bool()) {
     auto&& res = execute(stmt.block_);
     if (res.is_return()) return res;
   }
@@ -108,108 +135,87 @@ interpreter::execution_result interpreter::execute(const ast::while_stmt& stmt) 
 
 interpreter::execution_result interpreter::execute(const ast::for_stmt& stmt) {
   if (stmt.initializer_) execute(*stmt.initializer_);
-  while (true) {
-    if (stmt.condition_) {
-      auto&& cond = evaluate(*stmt.condition_);
-      if (!cond.to_bool()) break;
-    }
-    auto&& result = execute(stmt.block_);
-    if (result.is_return()) return result;
-    if (stmt.increment_) evaluate(*stmt.increment_);
+  while (!stmt.condition_ || evaluate(*stmt.condition_).to_bool()) {
+    auto&& res = execute(stmt.block_);
+    if (res.is_return()) return res;
+    if (stmt.increment_) std::ignore = evaluate(*stmt.increment_);
   }
   return execution_result::normal();
 }
 
 interpreter::execution_result interpreter::execute(const ast::if_stmt& stmt) {
-  auto&& cond = evaluate(stmt.condition_);
-  if (cond.to_bool()) {
-    return execute(stmt.then_block_);
-  } else if (stmt.else_block_) {
-    return execute(*stmt.else_block_);
-  }
+  if (evaluate(stmt.condition_).to_bool()) return execute(stmt.then_block_);
+  if (stmt.else_block_) return execute(*stmt.else_block_);
   return execution_result::normal();
 }
 
 interpreter::execution_result interpreter::execute(const ast::return_stmt& stmt) {
-  auto ret_val = core::value{};
-  if (stmt.value_) ret_val = evaluate(*stmt.value_);
+  auto&& ret_val = stmt.value_ ? evaluate(*stmt.value_) : core::value{};
   return execution_result::return_(std::move(ret_val));
 }
 
-bool interpreter::is_lvalue(const ast::expression& e) {
-  return std::visit(
-      core::overloaded{[](const core::arena_ptr<ast::variable_expr>&) { return true; },
-                       [&](const core::arena_ptr<ast::member_access_expr>& m) { return is_lvalue(m->object_); },
-                       [](const auto&) { return false; }},
-      e);
-}
-
-core::value& interpreter::evaluate_lvalue(const ast::expression& expr, core::location loc, bool for_write) {
-  return std::visit(core::overloaded{[&](const core::arena_ptr<ast::variable_expr>& e) -> core::value& {
-                                       if (e->name_.lexeme_ == "this") {
-                                         if (this_idx_ == MAX_THIS_IDX) [[unlikely]]
-                                           raise_error(e->name_.loc_, err::this_outside_method);
-                                         return slots_[this_idx_];
-                                       }
-                                       return slots_[frame_base_ + e->slot_];
-                                     },
-                                     [&](const core::arena_ptr<ast::member_access_expr>& e) -> core::value& {
-                                       auto& obj = evaluate_lvalue(e->object_, e->member_.loc_, for_write);
-                                       if (!obj.is_struct()) [[unlikely]]
-                                         raise_error(e->member_.loc_, err::not_a_struct);
-                                       if (for_write) obj.make_unique_struct();
-                                       auto&& st = obj.to_struct();
-                                       auto&& names = st.node_->field_names_;
-                                       const auto it = std::ranges::find(names, e->member_.lexeme_);
-                                       if (it == names.end()) [[unlikely]]
-                                         raise_error(e->member_.loc_, err::no_such_field, st.node_->name_,
-                                                     e->member_.lexeme_);
-                                       return st.fields_[std::distance(names.begin(), it)];
-                                     },
-                                     [&](const auto&) -> core::value& { raise_error(loc, err::not_an_lvalue); }},
+core::value& interpreter::evaluate_lvalue(const ast::expression& expr, core::location loc) {
+  return std::visit(core::overloaded{
+                        [&](const core::arena_ptr<ast::variable_expr>& e) -> core::value& {
+                          if (e->name_.lexeme_ == "this") {
+                            if (!current_this_.get()) [[unlikely]]
+                              throw runtime_error{err::this_outside_method, e->name_.loc_};
+                            throw runtime_error{err::not_an_lvalue, e->name_.loc_};
+                          }
+                          return slots_[frame_base_ + e->slot_];
+                        },
+                        [&](const core::arena_ptr<ast::member_access_expr>& e) -> core::value& {
+                          if (auto var_p = std::get_if<core::arena_ptr<ast::variable_expr>>(&e->object_)) {
+                            if ((*var_p)->name_.lexeme_ == "this") {
+                              if (!current_this_.get()) [[unlikely]]
+                                throw runtime_error{err::this_outside_method, (*var_p)->name_.loc_};
+                              return resolve_field(*current_this_, e->member_.lexeme_, e->member_.loc_);
+                            }
+                          }
+                          auto&& obj = evaluate_lvalue(e->object_, e->member_.loc_);
+                          if (!obj.is_struct()) [[unlikely]]
+                            throw runtime_error{err::not_a_struct, e->member_.loc_};
+                          return resolve_field(obj.to_struct(), e->member_.lexeme_, e->member_.loc_);
+                        },
+                        [&](const auto&) -> core::value& { throw runtime_error{err::not_an_lvalue, loc}; },
+                    },
                     expr);
 }
 
 core::value interpreter::evaluate(const ast::expression& expr) {
-  return std::visit(
-      core::overloaded{
-          [&](const core::arena_ptr<ast::literal_expr>& e) { return literals_.get(e->pool_idx_); },
-          [&](const core::arena_ptr<ast::variable_expr>& e) { return evaluate_lvalue(expr, e->name_.loc_, false); },
-          [&](const core::arena_ptr<ast::member_access_expr>& e) {
-            if (is_lvalue(e->object_)) return evaluate_lvalue(expr, e->member_.loc_, false);
-            auto&& obj = evaluate(e->object_);
-            if (!obj.is_struct()) [[unlikely]]
-              raise_error(e->member_.loc_, err::not_a_struct);
-            auto&& st = obj.to_struct();
-            auto&& names = st.node_->field_names_;
-            const auto it = std::ranges::find(names, e->member_.lexeme_);
-            if (it == names.end()) [[unlikely]]
-              raise_error(e->member_.loc_, err::no_such_field, st.node_->name_, e->member_.lexeme_);
-            return st.fields_[std::distance(names.begin(), it)];
-          },
-          [&](const core::arena_ptr<ast::binary_expr>& e) { return evaluate(*e); },
-          [&](const core::arena_ptr<ast::assignment_expr>& e) { return evaluate(*e); },
-          [&](const core::arena_ptr<ast::unary_expr>& e) { return evaluate(*e); },
-          [&](const core::arena_ptr<ast::postfix_expr>& e) { return evaluate(*e); },
-          [&](const core::arena_ptr<ast::call_expr>& e) { return evaluate(*e); },
-          [&](const core::arena_ptr<ast::method_call_expr>& e) { return evaluate(*e); },
-      },
-      expr);
+  return std::visit(core::overloaded{
+                        [&](const core::arena_ptr<ast::literal_expr>& e) { return literals_.get(e->pool_idx_); },
+                        [&](const core::arena_ptr<ast::variable_expr>& e) {
+                          if (e->name_.lexeme_ == "this") {
+                            if (!current_this_.get()) [[unlikely]]
+                              throw runtime_error{err::this_outside_method, e->name_.loc_};
+                            return core::value{current_this_};
+                          }
+                          return slots_[frame_base_ + e->slot_];
+                        },
+                        [&](const core::arena_ptr<ast::member_access_expr>& e) {
+                          auto&& obj = evaluate(e->object_);
+                          if (!obj.is_struct()) [[unlikely]]
+                            throw runtime_error{err::not_a_struct, e->member_.loc_};
+                          return resolve_field(obj.to_struct(), e->member_.lexeme_, e->member_.loc_);
+                        },
+                        [&](const core::arena_ptr<ast::binary_expr>& e) { return evaluate(*e); },
+                        [&](const core::arena_ptr<ast::assignment_expr>& e) { return evaluate(*e); },
+                        [&](const core::arena_ptr<ast::unary_expr>& e) { return evaluate(*e); },
+                        [&](const core::arena_ptr<ast::postfix_expr>& e) { return evaluate(*e); },
+                        [&](const core::arena_ptr<ast::call_expr>& e) { return evaluate(*e); },
+                        [&](const core::arena_ptr<ast::method_call_expr>& e) { return evaluate(*e); },
+                    },
+                    expr);
 }
 
 core::value interpreter::evaluate(const ast::binary_expr& expr) {
   const auto [type, op, loc] = expr.op_;
-  try {
+  return with_value_error(loc, op, [&] -> core::value {
     auto&& left = evaluate(expr.left_);
 
-    if (type == tt::LOGICAL_AND) {
-      if (!left.to_bool()) return false;
-      return evaluate(expr.right_).to_bool();
-    }
-    if (type == tt::LOGICAL_OR) {
-      if (left.to_bool()) return true;
-      return evaluate(expr.right_).to_bool();
-    }
+    if (type == tt::LOGICAL_AND) return left.to_bool() && evaluate(expr.right_).to_bool();
+    if (type == tt::LOGICAL_OR) return left.to_bool() || evaluate(expr.right_).to_bool();
 
     auto&& right = evaluate(expr.right_);
     switch (type) {
@@ -246,19 +252,17 @@ core::value interpreter::evaluate(const ast::binary_expr& expr) {
       case tt::SHR:
         return left >> right;
       default:
-        raise_error(loc, err::unsupported_binary_operator);
+        throw runtime_error{err::unsupported_binary_operator, loc};
     }
-  } catch (const core::value_error& e) {
-    raise_error(loc, e.code_, op);
-  }
+  });
 }
 
 core::value interpreter::evaluate(const ast::assignment_expr& expr) {
   const auto [type, op, loc] = expr.op_;
   auto&& right = evaluate(expr.value_);
-  auto&& target = evaluate_lvalue(expr.target_, loc, true);
+  auto&& target = evaluate_lvalue(expr.target_, loc);
 
-  try {
+  return with_value_error(loc, op, [&]() {
     switch (type) {
       case tt::EQUAL:
         target = std::move(right);
@@ -294,30 +298,18 @@ core::value interpreter::evaluate(const ast::assignment_expr& expr) {
         target = target >> right;
         break;
       default:
-        break;
+        throw runtime_error{err::unsupported_binary_operator, loc};
     }
-  } catch (const core::value_error& e) {
-    raise_error(loc, e.code_, op);
-  }
-  return target;
+    return target;
+  });
 }
 
 core::value interpreter::evaluate(const ast::unary_expr& expr) {
   const auto [type, op, loc] = expr.op_;
-  try {
-    switch (type) {
-      case tt::INCREMENT: {
-        auto&& t = evaluate_lvalue(expr.operand_, loc, true);
-        t.is_int() ? t = t + core::value::int_t{1} : t = t + core::value::double_t{1};
-        return t;
-      }
-      case tt::DECREMENT: {
-        auto&& t = evaluate_lvalue(expr.operand_, loc, true);
-        t.is_int() ? t = t - core::value::int_t{1} : t = t - core::value::double_t{1};
-        return t;
-      }
-      default:
-        break;
+  return with_value_error(loc, op, [&] -> core::value {
+    if (type == tt::INCREMENT || type == tt::DECREMENT) {
+      auto&& target = evaluate_lvalue(expr.operand_, loc);
+      return step_value(target, type, true);
     }
 
     auto&& operand = evaluate(expr.operand_);
@@ -329,35 +321,18 @@ core::value interpreter::evaluate(const ast::unary_expr& expr) {
       case tt::BIT_NOT:
         return ~operand;
       default:
-        raise_error(loc, err::unsupported_unary_operator);
+        throw runtime_error{err::unsupported_unary_operator, loc};
     }
-  } catch (const core::value_error& e) {
-    raise_error(loc, e.code_, op);
-  }
+  });
 }
 
 core::value interpreter::evaluate(const ast::postfix_expr& expr) {
   const auto [type, op, loc] = expr.op_;
-  try {
-    switch (type) {
-      case tt::INCREMENT: {
-        auto&& t = evaluate_lvalue(expr.operand_, loc, true);
-        const auto tmp = t;
-        t.is_int() ? t = t + core::value::int_t{1} : t = t + core::value::double_t{1};
-        return tmp;
-      }
-      case tt::DECREMENT: {
-        auto&& t = evaluate_lvalue(expr.operand_, loc, true);
-        const auto tmp = t;
-        t.is_int() ? t = t - core::value::int_t{1} : t = t - core::value::double_t{1};
-        return tmp;
-      }
-      default:
-        raise_error(loc, err::unsupported_postfix_operator);
-    }
-  } catch (const core::value_error& e) {
-    raise_error(loc, e.code_, op);
-  }
+  return with_value_error(loc, op, [&] {
+    if (type != tt::INCREMENT && type != tt::DECREMENT) throw runtime_error{err::unsupported_postfix_operator, loc};
+    auto&& target = evaluate_lvalue(expr.operand_, loc);
+    return step_value(target, type, false);
+  });
 }
 
 core::value interpreter::evaluate(const ast::call_expr& expr) {
@@ -365,64 +340,58 @@ core::value interpreter::evaluate(const ast::call_expr& expr) {
 
   const auto func = registry_.find(name);
   if (func == registry_.end()) [[unlikely]]
-    raise_error(loc, err::undefined_function, name);
+    throw runtime_error{err::undefined_function, loc, name};
 
   if (recursion_depth_ >= MAX_RECURSION_DEPTH) [[unlikely]]
-    raise_error(loc, err::stack_overflow);
-  recursion_depth_++;
+    throw runtime_error{err::stack_overflow, loc};
+
+  ++recursion_depth_;
   struct depth_guard {
     std::uint32_t& d;
-    ~depth_guard() { d--; }
+    ~depth_guard() { --d; }
   } d_guard{recursion_depth_};
 
-  auto args_buf = std::array<std::byte, 512>{};
-  auto args_mr = std::pmr::monotonic_buffer_resource{args_buf.data(), args_buf.size()};
-  auto args = std::pmr::vector<core::value>(&args_mr);
-  args.reserve(expr.args_.size());
-  std::ranges::transform(expr.args_, std::back_inserter(args), [&](auto&& a) { return evaluate(a); });
-
-  try {
-    return std::visit([&](const auto& ptr) { return call(ptr, args); }, func->info_);
-  } catch (const core::value_error& e) {
-    raise_error(loc, e.code_, name);
-  }
+  return with_eval_args(
+      expr.args_, [&](auto&& a) { return evaluate(a); },
+      [&](std::span<const core::value> args) {
+        return with_value_error(
+            loc, name, [&] { return std::visit([&](const auto& ptr) { return call(ptr, args); }, func->info_); });
+      });
 }
 
 core::value interpreter::evaluate(const ast::method_call_expr& expr) {
   const auto [_, name, loc] = expr.method_;
 
-  if (is_lvalue(expr.object_)) {
-    auto&& recv = evaluate_lvalue(expr.object_, loc, true);
-    if (!recv.is_struct()) raise_error(loc, err::not_a_struct);
+  auto&& recv = evaluate(expr.object_);
+  if (!recv.is_struct()) [[unlikely]]
+    throw runtime_error{err::not_a_struct, loc};
 
-    recv.make_unique_struct();
-    auto&& st = recv.to_struct();
-    const auto struct_it = registry_.find(st.node_->name_);
-    const auto st_ast = std::get<core::symbol_registry::struct_ptr>(struct_it->info_);
-    const auto method_it = std::ranges::find(st_ast->methods_, name, [](auto&& m) { return m.name_.lexeme_; });
-    if (method_it == st_ast->methods_.end()) [[unlikely]]
-      raise_error(loc, err::no_such_method, st.node_->name_, name);
+  auto obj_ptr = recv.to_struct_ptr();
+  const auto struct_it = registry_.find(obj_ptr->node_->name_);
+  if (struct_it == registry_.end()) [[unlikely]]
+    throw runtime_error{err::undefined_function, loc, obj_ptr->node_->name_};
 
-    auto args_buf = std::array<std::byte, 512>{};
-    auto args_mr = std::pmr::monotonic_buffer_resource{args_buf.data(), args_buf.size()};
-    auto args = std::pmr::vector<core::value>(&args_mr);
-    args.reserve(expr.args_.size());
-    std::ranges::transform(expr.args_, std::back_inserter(args), [&](auto&& a) { return evaluate(a); });
+  const auto st_ast = std::get_if<core::symbol_registry::struct_ptr>(&struct_it->info_);
+  if (!st_ast || !*st_ast) [[unlikely]]
+    throw runtime_error{err::not_a_struct, loc};
 
-    const auto recv_idx = static_cast<std::size_t>(&recv - slots_.data());
+  const auto method_it = std::ranges::find((*st_ast)->methods_, name, [](const auto& m) { return m.name_.lexeme_; });
+  if (method_it == (*st_ast)->methods_.end()) [[unlikely]]
+    throw runtime_error{err::no_such_method, loc, obj_ptr->node_->name_, name};
 
-    const auto saved_this = this_idx_;
-    struct this_guard {
-      std::size_t& r;
-      std::size_t p;
-      ~this_guard() { r = p; }
-    } g{this_idx_, saved_this};
-    this_idx_ = recv_idx;
+  return with_eval_args(
+      expr.args_, [&](auto&& a) { return evaluate(a); },
+      [&](std::span<const core::value> args) {
+        const auto saved_this = current_this_;
+        struct this_guard {
+          core::value::struct_ptr& target;
+          core::value::struct_ptr prev;
+          ~this_guard() { target = std::move(prev); }
+        } t_guard{current_this_, saved_this};
+        current_this_ = std::move(obj_ptr);
 
-    return call(&*method_it, args);
-  }
-
-  raise_error(loc, err::not_a_struct);
+        return with_value_error(loc, name, [&] { return call(&*method_it, args); });
+      });
 }
 
 core::value interpreter::call(core::symbol_registry::builtin_func_ptr ptr, std::span<const core::value> args) {
@@ -435,24 +404,25 @@ core::value interpreter::call(core::symbol_registry::builtin_func_ptr ptr, std::
 core::value interpreter::call(core::symbol_registry::func_ptr ptr, std::span<const core::value> args) {
   auto&& params = ptr->params_;
   if (args.size() != params.size()) [[unlikely]]
-    raise_error(ptr->loc_, err::argument_count_mismatch, ptr->name_.lexeme_, params.size(), args.size());
+    throw runtime_error{err::argument_count_mismatch, ptr->loc_, ptr->name_.lexeme_, params.size(), args.size()};
 
   const auto saved_base = frame_base_;
   const auto saved_size = slots_.size();
   frame_base_ = saved_size;
   slots_.resize(frame_base_ + ptr->max_slots_);
 
-  for (auto&& [pos, arg] : std::views::enumerate(args)) slots_[frame_base_ + pos] = arg;
-
   struct frame_guard {
     std::vector<core::value>& slots;
     std::size_t& frame_base;
-    std::size_t saved_base, saved_size;
+    std::size_t saved_base;
+    std::size_t saved_size;
     ~frame_guard() {
       slots.resize(saved_size);
       frame_base = saved_base;
     }
-  } f{slots_, frame_base_, saved_base, saved_size};
+  } f_guard{slots_, frame_base_, saved_base, saved_size};
+
+  for (auto&& [pos, arg] : std::views::enumerate(args)) slots_[frame_base_ + static_cast<std::size_t>(pos)] = arg;
 
   auto result = core::value{};
   for (auto&& s : ptr->body_) {
@@ -470,7 +440,7 @@ core::value interpreter::call(core::symbol_registry::func_ptr ptr, std::span<con
 
 core::value interpreter::call(core::symbol_registry::struct_ptr ptr, std::span<const core::value> args) {
   if (!args.empty()) [[unlikely]]
-    raise_error(ptr->loc_, err::argument_count_mismatch, ptr->name_, 0, args.size());
+    throw runtime_error{err::argument_count_mismatch, ptr->loc_, ptr->name_, 0, args.size()};
   return core::value::struct_t{ptr, std::vector<core::value>(ptr->field_names_.size())};
 }
 

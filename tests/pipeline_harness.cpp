@@ -33,7 +33,7 @@ void pipeline_harness::interpret() {
   try {
     const auto interp = interpreter{ast_, registry, writer, literals_};
   } catch (const runtime_error& e) {
-    sink_.report_formatted(e.loc_, e.code_, e.message_);
+    sink_.report(e.diag_);
   }
 }
 

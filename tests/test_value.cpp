@@ -95,11 +95,11 @@ TEST(value_test, lt_ints) {
 }
 
 TEST(value_test, not_op) {
-  EXPECT_FALSE(!v{true});
-  EXPECT_TRUE(!v{false});
-  EXPECT_TRUE(!v{v::int_t{0}});
-  EXPECT_FALSE(!v{v::int_t{1}});
-  EXPECT_TRUE(!v{std::string{""}});
+  EXPECT_FALSE(!v{true}.to_bool());
+  EXPECT_TRUE(!v{false}.to_bool());
+  EXPECT_TRUE(!v{v::int_t{0}}.to_bool());
+  EXPECT_FALSE(!v{v::int_t{1}}.to_bool());
+  EXPECT_TRUE(!v{std::string{""}}.to_bool());
 }
 
 TEST(value_test, unary_minus) { EXPECT_EQ((-v{v::int_t{42}}).to_int(), -42); }

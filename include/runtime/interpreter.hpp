@@ -1,26 +1,26 @@
 // runtime/interpreter.hpp
 #pragma once
 #include "ast/nodes.hpp"
+#include "core/error/diagnostic.hpp"
 #include "core/symbol/symbol_registry.hpp"
 #include "core/token/token.hpp"
 #include "core/utils/literal_pool.hpp"
 #include "core/value/value.hpp"
 #include "debug/debug_writer.hpp"
 
-#include <limits>
 #include <span>
+#include <utility>
 
 namespace cint {
 
 struct runtime_error : std::exception {
-  core::error_code code_;
-  core::location loc_;
-  std::string message_;
+  core::diagnostic diag_;
 
-  runtime_error(core::error_code c, core::location l, std::string m)
-      : code_{c}, loc_{std::move(l)}, message_{std::move(m)} {}
+  template <typename... Args>
+  runtime_error(core::error_code c, core::location l, Args&&... args)
+      : diag_{c, l, core::format_message(c, std::forward<Args>(args)...)} {}
 
-  [[nodiscard]] const char* what() const noexcept override { return message_.c_str(); }
+  [[nodiscard]] const char* what() const noexcept override { return diag_.message_.c_str(); }
 };
 
 class interpreter {
@@ -50,9 +50,8 @@ class interpreter {
   core::value evaluate(const ast::call_expr& expr);
   core::value evaluate(const ast::method_call_expr& expr);
 
-  core::value& evaluate_lvalue(const ast::expression& expr, core::location loc, bool for_write);
-
-  bool is_lvalue(const ast::expression& e);
+  core::value& evaluate_lvalue(const ast::expression& expr, core::location loc);
+  std::size_t eval_args(std::span<const ast::expression> expr_args);
 
   core::value call(core::symbol_registry::builtin_func_ptr ptr, std::span<const core::value> args);
   core::value call(core::symbol_registry::func_ptr ptr, std::span<const core::value> args);
@@ -63,13 +62,14 @@ class interpreter {
   const core::literal_pool& literals_;
   const bool exec_enabled_debug_{};
   const bool ret_enabled_debug_{};
+
   std::vector<core::value> slots_;
+  std::vector<core::value> arg_stack_;
+  core::value::struct_ptr current_this_{};
   std::size_t frame_base_{};
-  std::size_t this_idx_{MAX_THIS_IDX};
   std::uint32_t recursion_depth_{};
 
   static constexpr std::uint32_t MAX_RECURSION_DEPTH{250};
-  static constexpr std::size_t MAX_THIS_IDX{std::numeric_limits<std::size_t>::max()};
 };
 
 }  // namespace cint

@@ -31,9 +31,7 @@ class diagnostic_sink {
     items_.emplace_back(code, loc, format_message(code, std::forward<Args>(args)...));
   }
 
-  void report_formatted(location loc, error_code code, std::string msg) {
-    items_.emplace_back(code, loc, std::move(msg));
-  }
+  void report(const core::diagnostic& diag) { items_.emplace_back(diag); }
 
   [[nodiscard]] bool has_errors() const noexcept { return !items_.empty(); }
 

@@ -1,0 +1,102 @@
+struct Vec2 {
+  x, y,
+  fn add_assign(dx, dy) {
+    this.x += dx;
+    this.y += dy;
+  }
+  fn len_sq() {
+    return this.x * this.x + this.y * this.y;
+  }
+}
+
+struct Particle {
+  pos, vel, mass,
+  fn step(dt) {
+    this.pos.add_assign(this.vel.x * dt, this.vel.y * dt);
+  }
+  fn kinetic() {
+    return 0.5 * this.mass * this.vel.len_sq();
+  }
+}
+
+fn fib(n) {
+  if n <= 1 { return n; }
+  return fib(n - 1) + fib(n - 2);
+}
+
+fn make_particle(px, py, vx, vy, m) {
+  let pos = Vec2();
+  pos.x = px;
+  pos.y = py;
+
+  let vel = Vec2();
+  vel.x = vx;
+  vel.y = vy;
+
+  let p = Particle();
+  p.pos = pos;
+  p.vel = vel;
+  p.mass = m;
+  return p;
+}
+
+fn run_loop_bench(iters) {
+  let acc = 0;
+  let i = 0;
+  while i < iters {
+    acc += (i * 3 + 7) % 11;
+    ++i;
+  }
+  return acc;
+}
+
+fn run_sim_bench(p, steps, dt) {
+  let s = 0;
+  for (let i = 0; i < steps; i = i + 1) {
+    p.step(dt);
+    if i % 1000 == 0 {
+      s += p.kinetic() + sin(to_double(i) * 0.01);
+    }
+  }
+  return s;
+}
+
+fn run_string_and_conv_bench(n) {
+  let tag = "item";
+  let line = "";
+  let i = 0;
+  while i < n {
+    if i % 2 == 0 {
+      line = tag + ":" + to_str(i);
+    }
+    ++i;
+  }
+  let parsed = to_int("12345") + abs(-10) + gcd(48, 18);
+  let root = sqrt(to_double(parsed)) + exp(0.0);
+  return len_placeholder_check(line, root);
+}
+
+fn len_placeholder_check(line, root) {
+  let ok = (line != "") && (root > 0.0);
+  if !ok { return 0.0; }
+  return root;
+}
+
+srand(42);
+let p1 = make_particle(0.0, 0.0, 1.5, -0.5, 2.0);
+let p2 = p1;
+p2.step(1.0);
+if p1.pos.x != 1.5 {
+  print("FAIL: reference semantics broken");
+}
+
+let f18 = fib(18);
+let r_int = rand_int(1, 100);
+let r_dbl = rand_dbl(1.0, 100.0);
+
+let loop_res = run_loop_bench(200000);
+let sim_res = run_sim_bench(p1, 200000, 0.001);
+let str_res = run_string_and_conv_bench(5000);
+
+print("fib(18) =", f18, "rand_int =", r_int, "rand_dbl =", r_dbl);
+print("loop =", loop_res, "sim =", sim_res, "str_num =", str_res);
