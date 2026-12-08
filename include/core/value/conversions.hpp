@@ -1,5 +1,7 @@
 // core/value/conversions.hpp
 
+#pragma once
+
 #include <charconv>
 #include <concepts>
 #include <optional>

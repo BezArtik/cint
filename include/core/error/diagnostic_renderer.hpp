@@ -1,4 +1,5 @@
 // core/error/diagnostic_renderer.hpp
+
 #pragma once
 #include "core/error/diagnostic.hpp"
 
@@ -21,9 +22,9 @@ class diagnostic_renderer {
   void render(It first, It last) {
     for (; first != last; ++first) render(*first);
   }
+  void render(const diagnostic& d);
 
  private:
-  void render(const diagnostic& d);
   void build_line_cache();
 
   std::string_view source_;

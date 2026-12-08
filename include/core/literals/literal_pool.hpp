@@ -1,4 +1,5 @@
-// core/literal_pool.hpp
+// core/literals/literal_pool.hpp
+
 #pragma once
 #include "core/value/value.hpp"
 
@@ -12,12 +13,13 @@ namespace cint::core {
 
 class literal_pool {
  public:
-  std::uint32_t intern(value v) {
+  auto intern(value v) {
     values_.push_back(std::move(v));
     return static_cast<std::uint32_t>(values_.size() - 1);
   }
 
-  [[nodiscard]] const value& get(std::uint32_t idx) const noexcept { return values_[idx]; }
+  [[nodiscard]] auto begin() const noexcept { return values_.begin(); }
+  [[nodiscard]] auto end() const noexcept { return values_.end(); }
 
  private:
   std::array<std::byte, 2048> buffer_{};

@@ -2,21 +2,23 @@
 
 add_library(interpreter-lib STATIC)
 
-target_link_libraries(interpreter-lib PRIVATE CLI11::CLI11 ast-headers)
+target_link_libraries(interpreter-lib PUBLIC ast-headers)
 target_compile_features(interpreter-lib PUBLIC cxx_std_23)
+
+add_dependencies(interpreter-lib generate_ast)
 
 target_sources(interpreter-lib PRIVATE
     lexer/lexer.cpp
     parser/parser.cpp
-    parser/slot_allocator.cpp
     core/error/diagnostic_renderer.cpp
     core/builtins/builtins.cpp
-    core/symbol/symbol_registry.cpp
     core/memory/arena.cpp
     core/value/value.cpp
-    runtime/interpreter.cpp
-    debug/debug_writer.cpp
-    app/application.cpp
+    bytecode/compiler.cpp
+    runtime/vm.cpp
+    debug/tokens_dump.cpp
+    debug/ast_dump.cpp
+    debug/bytecode_dump.cpp
 )
 
 target_include_directories(interpreter-lib PUBLIC
@@ -25,7 +27,8 @@ target_include_directories(interpreter-lib PUBLIC
 
 
 add_executable(cint main.cpp)
-target_link_libraries(cint PRIVATE interpreter-lib)
+target_link_libraries(cint PRIVATE interpreter-lib CLI11::CLI11)
+add_dependencies(cint generate_ast)
 
 
 if(ENABLE_SANITIZERS)

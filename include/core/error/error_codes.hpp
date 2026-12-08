@@ -1,4 +1,5 @@
 // core/error/error_codes.hpp
+
 #pragma once
 #include <array>
 #include <cstdint>
@@ -38,7 +39,6 @@ namespace cint::core {
     X(indexing_non_array,                    "Indexing operator applied to non-array type")     \
     X(index_must_be_integer,                 "Array index must be of integer type")             \
     X(index_out_of_bounds,                   "Index out of bounds")                             \
-    X(not_a_struct,                          "Left side of '.' is not a structure")             \
     X(no_such_field,                         "Structure '{}' has no field '{}'")                \
     X(no_such_method,                        "Type '{}' has no method '{}'")                    \
     X(this_outside_method,                   "'this' is only available inside a method")        \

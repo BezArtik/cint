@@ -2,6 +2,7 @@ namespace = "cint::ast"
 
 [families.expression]
 short = "expr"
+header = "expression.hpp"
 variant_name = "expression"
 list_name = "expr_list"
 factory_name = "make_expr"
@@ -29,7 +30,14 @@ fields = [
   { name = "right_", type = "expression" },
 ]
 
-[families.expression.nodes.assignment]
+[families.expression.nodes.assign]
+fields = [
+  { name = "target_", type = "expression" },
+  { name = "value_", type = "expression" },
+  { name = "loc_", type = "core::location" },
+]
+
+[families.expression.nodes.compound_assign]
 fields = [
   { name = "target_", type = "expression" },
   { name = "op_", type = "core::token" },
@@ -37,6 +45,12 @@ fields = [
 ]
 
 [families.expression.nodes.unary]
+fields = [
+  { name = "op_", type = "core::token" },
+  { name = "operand_", type = "expression" },
+]
+
+[families.expression.nodes.pre_update]
 fields = [
   { name = "op_", type = "core::token" },
   { name = "operand_", type = "expression" },
@@ -69,11 +83,12 @@ fields = [
 
 [families.statement]
 short = "stmt"
+header = "statement.hpp"
 variant_name = "statement"
 list_name = "stmt_list"
 factory_name = "make_stmt"
 includes = [
-  "core/memory/arena.hpp",
+  "ast/expression.hpp",
   "core/token/token.hpp",
   "<cstdint>",
   "<optional>",
@@ -134,13 +149,19 @@ fields = [
   { name = "params_", type = "core::arena_vector<core::token>" },
   { name = "body_", type = "stmt_list" },
   { name = "max_slots_", type = "std::uint32_t" },
-  { name = "loc_", type = "core::location" },
+]
+
+[families.statement.nodes.method_declaration]
+fields = [
+  { name = "name_", type = "core::token" },
+  { name = "params_", type = "core::arena_vector<core::token>" },
+  { name = "body_", type = "stmt_list" },
+  { name = "max_slots_", type = "std::uint32_t" },
 ]
 
 [families.statement.nodes.struct_declaration]
 fields = [
-  { name = "name_", type = "std::string_view" },
+  { name = "name_", type = "core::token" },
   { name = "field_names_", type = "core::arena_vector<std::string_view>" },
-  { name = "methods_", type = "core::arena_vector<func_declaration_stmt>" },
-  { name = "loc_", type = "core::location" },
+  { name = "methods_", type = "core::arena_vector<method_declaration_stmt>" },
 ]

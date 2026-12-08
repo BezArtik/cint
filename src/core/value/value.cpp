@@ -1,15 +1,15 @@
 // core/value/value.cpp
+
 #include "core/value/value.hpp"
 
-#include "ast/statement.hpp"
 #include "core/utils/overloaded.hpp"
 #include "core/value/conversions.hpp"
+#include "core/value/struct_desc.hpp"
 
-#include <cmath>
 #include <cstddef>
 #include <format>
+#include <functional>
 #include <iterator>
-#include <limits>
 #include <ranges>
 #include <string_view>
 #include <variant>
@@ -29,7 +29,7 @@ auto from_string(std::string_view text) {
 }
 
 template <typename Op>
-value arith_op(const auto& a, const auto& b, Op&& op) {
+auto arith_op(const auto& a, const auto& b, Op&& op) {
   return std::visit(
       overloaded{
           [&](value::int_t l, value::int_t r) -> value { return op(l, r); },
@@ -51,13 +51,14 @@ value bitwise_op(const auto& a, const auto& b, BitOp&& op) {
 }
 
 auto format_struct(const value::struct_t& s) {
-  std::string out;
-  out.reserve(s.node_->name_.size() + s.fields_.size() * 16 + 4);
+  if (!s.desc_) return core::value::string_t{"null"};
+
+  auto out = core::value::string_t{};
+  out.reserve(s.desc_->name_.size() + s.fields_.size() * 16);
   const auto it = std::back_inserter(out);
 
-  std::format_to(it, "{} (", s.node_->name_);
-  for (auto&& [i, name, field_val] :
-       std::views::zip(std::views::iota(std::size_t{0}), s.node_->field_names_, s.fields_)) {
+  std::format_to(it, "{}(", s.desc_->name_);
+  for (auto&& [i, name, field_val] : std::views::zip(std::views::iota(0), s.desc_->field_names_, s.fields_)) {
     if (i > 0) std::format_to(it, ", ");
     std::format_to(it, "{}: {}", name, field_val.to_string());
   }
@@ -70,14 +71,7 @@ auto format_struct(const value::struct_t& s) {
 value::int_t value::to_int() const {
   if (auto p = std::get_if<value::int_t>(&data_)) return *p;
   return std::visit(overloaded{
-                        [](value::double_t v) -> value::int_t {
-                          if (!std::isfinite(v) ||
-                              v < static_cast<value::double_t>(std::numeric_limits<value::int_t>::min()) ||
-                              v > static_cast<value::double_t>(std::numeric_limits<value::int_t>::max())) {
-                            invalid_conversion();
-                          }
-                          return static_cast<value::int_t>(v);
-                        },
+                        [](value::double_t v) noexcept -> value::int_t { return static_cast<value::int_t>(v); },
                         [](value::bool_t v) noexcept -> value::int_t { return static_cast<value::int_t>(v); },
                         [](const value::string_t& s) -> value::int_t { return from_string<value::int_t>(s); },
                         [](const auto&) -> value::int_t { invalid_conversion(); },
@@ -96,8 +90,7 @@ value::double_t value::to_double() const {
                     data_);
 }
 
-value::bool_t value::to_bool() const {
-  if (auto p = std::get_if<value::bool_t>(&data_)) return *p;
+value::bool_t value::to_bool() const noexcept {
   return std::visit(overloaded{
                         [](value::void_t) noexcept { return false; },
                         [](value::int_t v) noexcept { return v != 0; },
@@ -140,13 +133,6 @@ value::struct_ptr value::to_struct_ptr() const {
   invalid_conversion();
 }
 
-bool value::is_int() const noexcept { return std::holds_alternative<value::int_t>(data_); }
-bool value::is_double() const noexcept { return std::holds_alternative<value::double_t>(data_); }
-bool value::is_bool() const noexcept { return std::holds_alternative<value::bool_t>(data_); }
-bool value::is_string() const noexcept { return std::holds_alternative<value::string_t>(data_); }
-bool value::is_struct() const noexcept { return std::holds_alternative<value::struct_ptr>(data_); }
-bool value::is_void() const noexcept { return std::holds_alternative<value::void_t>(data_); }
-
 bool operator==(const value& a, const value& b) noexcept {
   return std::visit(overloaded{
                         [](value::int_t l, value::int_t r) noexcept { return l == r; },
@@ -180,13 +166,13 @@ bool operator>(const value& a, const value& b) { return b < a; }
 bool operator>=(const value& a, const value& b) { return !(a < b); }
 
 value operator+(const value& a, const value& b) {
-  if (a.is_string() && b.is_string()) return std::get<value::string_t>(a.data_) + std::get<value::string_t>(b.data_);
-  return arith_op(a.data_, b.data_, [](auto l, auto r) { return l + r; });
+  if (const auto l = std::get_if<value::string_t>(&a.data_)) {
+    if (const auto r = std::get_if<value::string_t>(&b.data_)) return std::plus<>{}(*l, *r);
+  }
+  return arith_op(a.data_, b.data_, std::plus{});
 }
 
-value operator-(const value& a, const value& b) {
-  return arith_op(a.data_, b.data_, [](auto l, auto r) { return l - r; });
-}
+value operator-(const value& a, const value& b) { return arith_op(a.data_, b.data_, std::minus{}); }
 
 value operator*(const value& a, const value& b) {
   auto repeat_str = [](const value::string_t& s, value::int_t n) -> value {
@@ -194,30 +180,31 @@ value operator*(const value& a, const value& b) {
     const auto count = static_cast<std::size_t>(n);
     auto out = value::string_t{};
     out.reserve(s.size() * count);
-    for (std::size_t i = 0; i < count; ++i) out += s;
+    for (auto i = std::size_t{}; i < count; ++i) out += s;
     return out;
   };
 
-  if (a.is_string() && b.is_int())
-    return repeat_str(std::get<value::string_t>(a.data_), std::get<value::int_t>(b.data_));
-  if (a.is_int() && b.is_string())
-    return repeat_str(std::get<value::string_t>(b.data_), std::get<value::int_t>(a.data_));
-
-  return arith_op(a.data_, b.data_, [](auto l, auto r) { return l * r; });
+  if (const auto l = std::get_if<value::string_t>(&a.data_)) {
+    if (const auto r = std::get_if<value::int_t>(&b.data_)) return repeat_str(*l, *r);
+  }
+  if (const auto l = std::get_if<value::int_t>(&a.data_)) {
+    if (const auto r = std::get_if<value::string_t>(&b.data_)) return repeat_str(*r, *l);
+  }
+  return arith_op(a.data_, b.data_, std::multiplies<>{});
 }
 
 value operator/(const value& a, const value& b) {
   return arith_op(a.data_, b.data_, [](auto l, auto r) {
     if (r == 0) division_by_zero();
-    return l / r;
+    return std::divides{}(l, r);
   });
 }
 
 value operator%(const value& a, const value& b) {
   return std::visit(overloaded{
                         [](value::int_t l, value::int_t r) -> value {
-                          if (r == 0) division_by_zero();
-                          return l % r;
+                          if (r == value::int_t{}) division_by_zero();
+                          return std::modulus<>{}(l, r);
                         },
                         [](const auto&, const auto&) -> value { invalid_conversion(); },
                     },
@@ -226,8 +213,8 @@ value operator%(const value& a, const value& b) {
 
 value operator-(const value& a) {
   return std::visit(overloaded{
-                        [](value::int_t v) -> value { return -v; },
-                        [](value::double_t v) -> value { return -v; },
+                        [](value::int_t v) noexcept -> value { return std::negate<>{}(v); },
+                        [](value::double_t v) noexcept -> value { return std::negate<>{}(v); },
                         [](const auto&) -> value { invalid_conversion(); },
                     },
                     a.data_);
@@ -235,23 +222,17 @@ value operator-(const value& a) {
 
 value operator~(const value& a) {
   return std::visit(overloaded{
-                        [](value::int_t v) -> value { return ~v; },
+                        [](value::int_t v) noexcept -> value { return std::bit_not{}(v); },
                         [](const auto&) -> value { invalid_conversion(); },
                     },
                     a.data_);
 }
 
-value operator!(const value& a) { return !a.to_bool(); }
+value operator!(const value& a) noexcept { return !a.to_bool(); }
 
-value operator&(const value& a, const value& b) {
-  return bitwise_op(a.data_, b.data_, [](auto l, auto r) { return l & r; });
-}
-value operator|(const value& a, const value& b) {
-  return bitwise_op(a.data_, b.data_, [](auto l, auto r) { return l | r; });
-}
-value operator^(const value& a, const value& b) {
-  return bitwise_op(a.data_, b.data_, [](auto l, auto r) { return l ^ r; });
-}
+value operator&(const value& a, const value& b) { return bitwise_op(a.data_, b.data_, std::bit_and{}); }
+value operator|(const value& a, const value& b) { return bitwise_op(a.data_, b.data_, std::bit_or{}); }
+value operator^(const value& a, const value& b) { return bitwise_op(a.data_, b.data_, std::bit_xor{}); }
 value operator<<(const value& a, const value& b) {
   return bitwise_op(a.data_, b.data_, [](auto l, auto r) { return l << r; });
 }

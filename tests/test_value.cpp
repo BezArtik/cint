@@ -11,7 +11,6 @@ using v = core::value;
 
 TEST(value_test, default_is_void) {
   auto val = v{};
-  EXPECT_TRUE(val.is_void());
   EXPECT_FALSE(val.to_bool());
   EXPECT_EQ(val.to_string(), "void");
 }

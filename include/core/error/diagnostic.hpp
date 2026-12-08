@@ -1,4 +1,5 @@
 // core/error/diagnostic.hpp
+
 #pragma once
 #include "core/error/error_codes.hpp"
 #include "core/token/token.hpp"
@@ -27,22 +28,17 @@ template <typename... Args>
 class diagnostic_sink {
  public:
   template <typename... Args>
-  void report(location loc, error_code code, Args&&... args) {
+  void report(error_code code, location loc, Args&&... args) {
     items_.emplace_back(code, loc, format_message(code, std::forward<Args>(args)...));
   }
-
   void report(const core::diagnostic& diag) { items_.emplace_back(diag); }
 
-  [[nodiscard]] bool has_errors() const noexcept { return !items_.empty(); }
-
+  [[nodiscard]] bool has_error() const noexcept { return !items_.empty(); }
   [[nodiscard]] bool has_error(error_code code) const noexcept {
     return std::ranges::find(items_, code, &diagnostic::code_) != items_.end();
   }
-
   [[nodiscard]] auto begin() const noexcept { return items_.begin(); }
   [[nodiscard]] auto end() const noexcept { return items_.end(); }
-
-  void clear() noexcept { items_.clear(); }
 
  private:
   std::vector<diagnostic> items_;

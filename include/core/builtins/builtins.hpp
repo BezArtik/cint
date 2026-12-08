@@ -1,4 +1,5 @@
 // core/builtins/builtins.hpp
+
 #pragma once
 
 #include <array>
@@ -40,7 +41,7 @@ BUILTINS(DECLARE_BUILTIN)
 
 }  // namespace detail
 
-inline constexpr std::array builtins = {
+inline constexpr auto builtins = std::array{
 #define ENTRY_BUILTIN(name) builtin_def{#name, detail::name},
 
     BUILTINS(ENTRY_BUILTIN)

@@ -12,7 +12,7 @@ void diagnostic_renderer::build_line_cache() {
 
   auto start = std::size_t{};
   while (start < source_.size()) {
-    auto&& end = source_.find('\n', start);
+    const auto end = source_.find('\n', start);
     if (end == std::string_view::npos) {
       lines_.push_back(source_.substr(start));
       break;

@@ -20,7 +20,7 @@ struct valid_execution_test : ::testing::TestWithParam<valid_execution_case> {};
 TEST_P(valid_execution_test, runs_without_error) {
   auto&& tc = GetParam();
   auto h = pipeline_harness{tc.source_};
-  h.run_all();
+  h.execute();
   if (h.had_error()) h.render_diagnostics();
   EXPECT_FALSE(h.had_error()) << "Unexpected error for: " << tc.description_;
 }
@@ -88,9 +88,9 @@ INSTANTIATE_TEST_SUITE_P(
             "struct Point { x, y } "
             "let a = Point(); a.x = 1; a.y = 2; "
             "let b = Point(); b.x = 1; b.y = 2; "
-            "if a == b { undefined_fn(); } "
+            "if a == b { let x = 1/0; } "
             "let c = a; "
-            "if !(a == c) { undefined_fn(); }",
+            "if !(a == c) { let x = 1/0; }",
             "struct reference equality"},
         valid_execution_case{
             "let s = \"ab\" + \"cd\"; let t = \"ab\" * 3;", "string concat/repetition"},
@@ -107,8 +107,8 @@ INSTANTIATE_TEST_SUITE_P(
             "let a = Point(); a.x = 0; a.y = 0; "
             "let b = Point(); b.x = 3; b.y = 4; "
             "let d = a.distance(b); "
-            "if d < 4.9 { undefined_fn(); } "
-            "if d > 5.1 { undefined_fn(); }",
+            "if d < 4.9 { let x = 1/0; } "
+            "if d > 5.1 { let x = 1/0; }",
             "distance via method"},
         valid_execution_case{
             "struct Outer { inner, "
@@ -117,19 +117,19 @@ INSTANTIATE_TEST_SUITE_P(
             "struct Inner { x } "
             "let o = Outer(); o.inner = Inner(); o.inner.x = 5; "
             "o.double_x(); "
-            "if o.inner.x != 10 { undefined_fn(); }",
+            "if o.inner.x != 10 { let x = 1/0; }",
             "nested struct mutation via method"},
         valid_execution_case{
             "struct Counter { value, fn inc() { this.value = this.value + 1; } } "
             "fn run(c) { c.inc(); c.inc(); } "
             "let c = Counter(); c.value = 0; "
             "run(c); "
-            "if c.value != 2 { undefined_fn(); }",
+            "if c.value != 2 { let x = 1/0; }",
             "method mutation shares reference with caller"},
         valid_execution_case{
             "struct R { n } "
             "fn f() { let r = R(); r.n = 7; let alias = r; alias.n = 99; "
-            "  if r.n != 99 { undefined_fn(); } } f();",
+            "  if r.n != 99 { let x = 1/0; } } f();",
             "struct assignment shares reference"}
 ));
 
@@ -144,7 +144,7 @@ struct runtime_error_test : ::testing::TestWithParam<runtime_error_case> {};
 TEST_P(runtime_error_test, reports_error) {
     auto&& tc = GetParam();
     auto h = pipeline_harness{tc.source_};
-    h.run_all();
+    h.execute();
     if (!h.had_error(tc.expected_code_)) h.render_diagnostics();
     EXPECT_TRUE(h.had_error(tc.expected_code_)) << "for: " << tc.description_;
 }
@@ -156,15 +156,12 @@ INSTANTIATE_TEST_SUITE_P(
         runtime_error_case{"let x = 1.0 / 0.0;", err::division_by_zero, "div by zero double"},
         runtime_error_case{"fn f() { return f(); } f();", err::stack_overflow, "stack overflow"},
         runtime_error_case{"undefined_fn();", err::undefined_function, "undefined function"},
-        runtime_error_case{"let x = 42; x.nope = 1;", err::not_a_struct, "dot on non-struct"},
         runtime_error_case{"fn f() { } f(1);", err::argument_count_mismatch, "arg count"},
         runtime_error_case{"let y;", err::expected_equal, "expected equal"},
         runtime_error_case{"let x = \"s\"; let y = x + 1;", err::invalid_conversion, "string + int"},
         runtime_error_case{"let s = \"a\" - \"b\";", err::invalid_conversion, "string minus"},
         runtime_error_case{"struct R { x } let r = R(); r.nope();",
-                           err::no_such_method, "method not found"},
-        runtime_error_case{"let x = 42; x.foo();",
-                           err::not_a_struct, "method on non-struct"}
+                           err::no_such_method, "method not found"}
 ));
 // clang-format on
 
@@ -173,7 +170,7 @@ TEST(interpreter_stress, short_circuit_and_skips_rhs) {
       "fn zero() { return 0; } "
       "fn f() { return false && (1 / zero() == 0); } "
       "f();"};
-  h.run_all();
+  h.execute();
   if (h.had_error()) h.render_diagnostics();
   EXPECT_FALSE(h.had_error());
 }
@@ -183,21 +180,21 @@ TEST(interpreter_stress, short_circuit_or_skips_rhs) {
       "fn zero() { return 0; } "
       "fn f() { return true || (1 / zero() == 0); } "
       "f();"};
-  h.run_all();
+  h.execute();
   if (h.had_error()) h.render_diagnostics();
   EXPECT_FALSE(h.had_error());
 }
 
 TEST(interpreter_stress, return_from_nested_if) {
   auto h = pipeline_harness{"fn f() { if true { if true { return 42; } } return 0; } f();"};
-  h.run_all();
+  h.execute();
   if (h.had_error()) h.render_diagnostics();
   EXPECT_FALSE(h.had_error());
 }
 
 TEST(interpreter_stress, return_from_while) {
   auto h = pipeline_harness{"fn f() { let i = 0; while true { if i > 3 { return i; } ++i; } } f();"};
-  h.run_all();
+  h.execute();
   if (h.had_error()) h.render_diagnostics();
   EXPECT_FALSE(h.had_error());
 }
@@ -206,7 +203,7 @@ TEST(interpreter_stress, bool_equality_runtime) {
   auto h = pipeline_harness{
       "let a = true; let b = false; "
       "let c = a == b; let d = a == a;"};
-  h.run_all();
+  h.execute();
   if (h.had_error()) h.render_diagnostics();
   EXPECT_FALSE(h.had_error());
 }
@@ -216,9 +213,9 @@ TEST(interpreter_stress, struct_field_write_then_read) {
       "struct Point { x, y } "
       "let p = Point(); "
       "p.x = 10; p.y = 20; "
-      "if p.x != 10 { undefined_fn(); } "
-      "if p.y != 20 { undefined_fn(); }"};
-  h.run_all();
+      "if p.x != 10 { let x = 1/0; } "
+      "if p.y != 20 { let x = 1/0; }"};
+  h.execute();
   if (h.had_error()) h.render_diagnostics();
   EXPECT_FALSE(h.had_error());
 }

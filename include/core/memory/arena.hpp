@@ -1,4 +1,5 @@
 // core/memory/arena.hpp
+
 #pragma once
 
 #include <concepts>
@@ -14,14 +15,6 @@ class arena {
   static constexpr std::size_t BLOCK_SIZE = 16 * 1024;
 
  public:
-  arena() = default;
-
-  arena(const arena&) = delete;
-  arena& operator=(const arena&) = delete;
-  arena(arena&&) = delete;
-  arena& operator=(arena&&) = delete;
-  ~arena() = default;
-
   [[nodiscard]] void* allocate(std::size_t size, std::size_t alignment);
 
  private:

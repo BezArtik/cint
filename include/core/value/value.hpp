@@ -1,9 +1,10 @@
 // core/value/value.hpp
 
 #pragma once
-#include "ast/nodes.hpp"
+
 #include "core/error/diagnostic.hpp"
 #include "core/error/error_codes.hpp"
+#include "core/value/struct_desc.hpp"
 
 #include <cstdint>
 #include <memory>
@@ -32,7 +33,7 @@ class value {
   using bool_t = bool;
   using string_t = std::string;
   struct struct_t {
-    const ast::struct_declaration_stmt* node_;
+    const struct_desc* desc_;
     std::vector<value> fields_;
   };
   using struct_ptr = std::shared_ptr<struct_t>;
@@ -43,22 +44,14 @@ class value {
   value(bool_t v) noexcept : data_{v} {}
   value(string_t v) : data_{std::move(v)} {}
   value(struct_t v) : data_{std::make_shared<struct_t>(std::move(v))} {}
-  value(struct_ptr p) noexcept : data_{std::move(p)} {}
 
   [[nodiscard]] int_t to_int() const;
   [[nodiscard]] double_t to_double() const;
-  [[nodiscard]] bool_t to_bool() const;
+  [[nodiscard]] bool_t to_bool() const noexcept;
   [[nodiscard]] string_t to_string() const;
   [[nodiscard]] const struct_t& to_struct() const;
   [[nodiscard]] struct_t& to_struct();
   [[nodiscard]] struct_ptr to_struct_ptr() const;
-
-  [[nodiscard]] bool is_int() const noexcept;
-  [[nodiscard]] bool is_double() const noexcept;
-  [[nodiscard]] bool is_bool() const noexcept;
-  [[nodiscard]] bool is_string() const noexcept;
-  [[nodiscard]] bool is_struct() const noexcept;
-  [[nodiscard]] bool is_void() const noexcept;
 
   friend bool operator==(const value& a, const value& b) noexcept;
   friend bool operator!=(const value& a, const value& b) noexcept;
@@ -75,7 +68,7 @@ class value {
 
   friend value operator-(const value& a);
   friend value operator~(const value& a);
-  friend value operator!(const value& a);
+  friend value operator!(const value& a) noexcept;
 
   friend value operator&(const value& a, const value& b);
   friend value operator|(const value& a, const value& b);

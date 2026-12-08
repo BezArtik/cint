@@ -1,7 +1,7 @@
 // tests/test_lexer.cpp
 
 #include "core/error/error_codes.hpp"
-#include "core/token/token_types.hpp"
+#include "core/token/token.hpp"
 #include "pipeline_harness.hpp"
 
 #include <gtest/gtest.h>
