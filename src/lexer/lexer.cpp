@@ -166,6 +166,9 @@ class lexer {
       case '|':
         add_token(match('|') ? tt::LOGICAL_OR : match('=') ? tt::BIT_OR_EQUAL : tt::BIT_OR);
         break;
+      case '~':
+        add_token(tt::BIT_NOT);
+        break;
 
       case '/':
         if (match('/')) {

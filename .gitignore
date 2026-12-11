@@ -1,4 +1,6 @@
 
+/tests/suite/fuzz/
+/tests/suite/generated/
 compile_commands.json
 merged.txt
 /.clangd

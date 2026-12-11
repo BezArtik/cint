@@ -240,10 +240,10 @@ class parser {
 
   ast::statement let_declaration() {
     const auto name = consume(tt::IDENTIFIER, err::expected_identifier);
-    const auto slot = declare_slot(name.lexeme_);
     consume(tt::EQUAL, err::expected_equal);
     auto&& init = assignment();
     consume(tt::SEMICOLON, err::expected_semicolon);
+    const auto slot = declare_slot(name.lexeme_);
     return ast::make_stmt<ast::var_declaration_stmt>(arena_, name, slot, std::move(init));
   }
 

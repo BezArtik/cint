@@ -69,8 +69,8 @@ auto format_struct(const value::struct_t& s) {
 }  // namespace
 
 value::int_t value::to_int() const {
-  if (auto p = std::get_if<value::int_t>(&data_)) return *p;
   return std::visit(overloaded{
+                        [](value::int_t v) noexcept -> value::int_t { return v; },
                         [](value::double_t v) noexcept -> value::int_t { return static_cast<value::int_t>(v); },
                         [](value::bool_t v) noexcept -> value::int_t { return static_cast<value::int_t>(v); },
                         [](const value::string_t& s) -> value::int_t { return from_string<value::int_t>(s); },
@@ -80,9 +80,9 @@ value::int_t value::to_int() const {
 }
 
 value::double_t value::to_double() const {
-  if (auto p = std::get_if<value::double_t>(&data_)) return *p;
   return std::visit(overloaded{
                         [](value::int_t v) noexcept -> value::double_t { return static_cast<value::double_t>(v); },
+                        [](value::double_t v) noexcept -> value::double_t { return v; },
                         [](value::bool_t v) noexcept -> value::double_t { return static_cast<value::double_t>(v); },
                         [](const value::string_t& s) -> value::double_t { return from_string<value::double_t>(s); },
                         [](const auto&) -> value::double_t { invalid_conversion(); },
@@ -103,7 +103,6 @@ value::bool_t value::to_bool() const noexcept {
 }
 
 value::string_t value::to_string() const {
-  if (auto p = std::get_if<value::string_t>(&data_)) return *p;
   return std::visit(overloaded{
                         [](value::void_t) { return std::string{"void"}; },
                         [](value::int_t v) { return std::format("{}", v); },
@@ -234,10 +233,16 @@ value operator&(const value& a, const value& b) { return bitwise_op(a.data_, b.d
 value operator|(const value& a, const value& b) { return bitwise_op(a.data_, b.data_, std::bit_or{}); }
 value operator^(const value& a, const value& b) { return bitwise_op(a.data_, b.data_, std::bit_xor{}); }
 value operator<<(const value& a, const value& b) {
-  return bitwise_op(a.data_, b.data_, [](auto l, auto r) { return l << r; });
+  return bitwise_op(a.data_, b.data_, [](auto l, auto r) {
+    if (r < 0) invalid_conversion();
+    return l << r;
+  });
 }
 value operator>>(const value& a, const value& b) {
-  return bitwise_op(a.data_, b.data_, [](auto l, auto r) { return l >> r; });
+  return bitwise_op(a.data_, b.data_, [](auto l, auto r) {
+    if (r < 0) invalid_conversion();
+    return l >> r;
+  });
 }
 
 }  // namespace cint::core

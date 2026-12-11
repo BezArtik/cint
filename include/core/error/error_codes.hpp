@@ -57,8 +57,19 @@ enum class error_code : std::uint8_t {
 #undef X
 };
 
-inline constexpr std::array error_table = {
-#define X(code, msg) std::pair{error_code::code, std::string_view{msg}},
+struct error_entry {
+  error_code code_;
+  std::string_view value_;
+};
+
+inline constexpr auto error_formatted = std::array{
+#define X(code, msg) error_entry{error_code::code, msg},
+    ERROR(X)
+#undef X
+};
+
+inline constexpr auto error_names = std::array{
+#define X(code, msg) error_entry{error_code::code, #code},
     ERROR(X)
 #undef X
 };

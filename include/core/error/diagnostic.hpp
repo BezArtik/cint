@@ -20,7 +20,7 @@ struct diagnostic {
 
 template <typename... Args>
 [[nodiscard]] auto format_message(error_code code, Args&&... args) {
-  const auto format = error_table[static_cast<std::size_t>(code)].second;
+  const auto format = error_formatted[static_cast<std::size_t>(code)].value_;
   if constexpr (sizeof...(Args) == 0) return std::string{format};
   return std::vformat(format, std::make_format_args(args...));
 }
@@ -31,7 +31,6 @@ class diagnostic_sink {
   void report(error_code code, location loc, Args&&... args) {
     items_.emplace_back(code, loc, format_message(code, std::forward<Args>(args)...));
   }
-  void report(const core::diagnostic& diag) { items_.emplace_back(diag); }
 
   [[nodiscard]] bool has_error() const noexcept { return !items_.empty(); }
   [[nodiscard]] bool has_error(error_code code) const noexcept {
