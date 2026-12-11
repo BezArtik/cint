@@ -21,6 +21,9 @@ jobs:
       - name: Configure
         run: cmake --preset clang-debug
 
+      - name: Generate matrix tests
+        run: python3 tools/gen_matrix_tests.py --out-dir tests/suite/generated --clean
+
       - name: Build
         run: cmake --build --preset clang-debug
 
