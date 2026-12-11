@@ -26,7 +26,7 @@ FetchContent_MakeAvailable(GoogleTest)
 
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
 
-set(AST_SPEC_FILE "${CMAKE_CURRENT_SOURCE_DIR}/include/ast/nodes.toml")
+set(AST_SPEC_FILE "${CMAKE_CURRENT_SOURCE_DIR}/src/ast/nodes.toml")
 set(AST_GEN_SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/tools/generate_ast.py")
 set(AST_GEN_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated")
 
@@ -52,7 +52,7 @@ add_library(ast-headers INTERFACE)
 add_dependencies(ast-headers generate_ast)
 target_include_directories(ast-headers INTERFACE
     "$<BUILD_INTERFACE:${AST_GEN_DIR}>"
-    "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"
+    "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src>"
 )
 
 add_subdirectory(src)

@@ -21,11 +21,6 @@ target_sources(interpreter-lib PRIVATE
     debug/bytecode_dump.cpp
 )
 
-target_include_directories(interpreter-lib PUBLIC
-    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/../include>
-)
-
-
 add_executable(cint main.cpp)
 target_link_libraries(cint PRIVATE interpreter-lib CLI11::CLI11)
 add_dependencies(cint generate_ast)
